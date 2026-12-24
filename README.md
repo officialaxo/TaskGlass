@@ -6,11 +6,12 @@ A liquid glass taskbar for Windows. It hides the normal taskbar and puts a float
 
 - One clear glass bar per monitor, or tinted with your Windows accent color
 - Pinned and running apps, with window previews, drag to reorder, pin and unpin, and recent files
+- Notification badges on app icons, and a highlight on apps that want attention
 - Glass Start menu and search (apps, settings, files)
 - Glass panels for volume, network, calendar and notifications
 - Quick toggles: Bluetooth, night light, dark mode, keep awake and more
 - Music controls with album art, and CPU, memory and GPU load
-- Tray icons, and a clock with seconds
+- Tray icons, and a clock with seconds and the day of the week
 - A pixel axolotl that swims in the glass, climbs out to walk or nap, and makes a :3 face when you click it
 - Gets out of the way of full-screen games and videos
 
@@ -53,6 +54,7 @@ Everything is C# and WPF, with no packages to install.
 | `Bar.cs` | The bar itself |
 | `Shell.cs` | Settings, and hiding and restoring the Windows taskbar |
 | `Apps.cs`, `Recent.cs`, `Previews.cs` | App icons, recent files and window previews |
+| `Badges.cs` | Notification badges on app icons |
 | `StartMenu.cs`, `Search.cs` | Start menu and search |
 | `Popups.cs`, `Panels.cs`, `Quick.cs`, `SettingsPanel.cs` | Glass menus and panels |
 | `Audio.cs`, `Network.cs`, `Media.cs`, `Notices.cs`, `Stats.cs`, `Tray.cs` | Information from Windows |

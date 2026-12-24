@@ -54,6 +54,7 @@ static class Tray
         var c = new Native.WNDCLASS { proc = Marshal.GetFunctionPointerForDelegate(proc), inst = Native.GetModuleHandle(null), name = "Shell_TrayWnd" };
         Native.RegisterClass(ref c);
         hwnd = Native.CreateWindowEx(0x80 | 0x08 | 0x08000000, "Shell_TrayWnd", "", 0x80000000, 0, 0, 0, 0, 0, 0, c.inst, 0);
+        Badges.Start(hwnd);
         Raise();
         raise = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         raise.Tick += (_, _) => { if (Native.FindWindow("Shell_TrayWnd", null) != hwnd) Raise(); };
@@ -62,11 +63,12 @@ static class Tray
         Native.SendNotifyMessage(0xFFFF, Native.RegisterWindowMessage("TaskbarCreated"), 0, 0);
     }
 
-    public static void Stop() { raise?.Stop(); if (hwnd != 0) Native.DestroyWindow(hwnd); hwnd = 0; }
+    public static void Stop() { raise?.Stop(); if (hwnd != 0) Badges.Stop(hwnd); if (hwnd != 0) Native.DestroyWindow(hwnd); hwnd = 0; }
     static void Raise() => Native.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0013);
 
     public static void Prune()
     {
+        Badges.Prune();
         if (Icons.RemoveAll(i => !Native.IsWindow((IntPtr)i.Hwnd)) > 0) Changed?.Invoke();
     }
 

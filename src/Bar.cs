@@ -20,8 +20,8 @@ sealed class Bar : GlassWindow
 
     readonly StackPanel appPanel = new() { Orientation = Orientation.Horizontal };
     readonly StackPanel systemTray = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    readonly Dictionary<AppItem, (Border button, Border mark)> buttons = new();
-    readonly TextBlock time = Ui.Text("", 15, true), date = Ui.Text("", 11.5, false, "InkDim");
+    readonly Dictionary<AppItem, (Border button, Border mark, Border glow, Image badge)> buttons = new();
+    readonly TextBlock day = Ui.Text("", 15, false, "InkDim"), time = Ui.Text("", 15, true), date = Ui.Text("", 11.5, false, "InkDim");
     readonly Border dot = new() { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Background = Brushes.Orange, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 16), Visibility = Visibility.Hidden };
     readonly TextBlock network = Ui.Glyph("", 16), volume = Ui.Glyph("", 16), battery = Ui.Glyph("", 17);
     readonly Border networkButton, volumeButton, batteryButton, bell;
@@ -78,9 +78,10 @@ sealed class Bar : GlassWindow
         Border more = null!;
         more = Ui.Button(Ui.Glyph(real.Top ? "\uE70D" : "\uE70E", 11), () => TrayPopup.Open(this, more), null, "Show hidden icons");
         more.Width = 30; more.Height = 44;
-        time.HorizontalAlignment = date.HorizontalAlignment = HorizontalAlignment.Right;
+        var clockLine = Ui.Row(day.Margin(0, 0, 6), time);
+        clockLine.HorizontalAlignment = date.HorizontalAlignment = HorizontalAlignment.Right;
         Border clockButton = null!;
-        clockButton = Ui.Button(Ui.Column(time, date).Margin(9, 0, 9), () => CalendarPanel.Open(this, clockButton)); clockButton.Height = Fits(48);
+        clockButton = Ui.Button(Ui.Column(clockLine, date).Margin(9, 0, 9), () => CalendarPanel.Open(this, clockButton)); clockButton.Height = Fits(48);
         var bellIcon = new Grid(); bellIcon.Children.Add(Ui.Glyph("\uE91C", 17)); bellIcon.Children.Add(dot);
         bell = Ui.Button(bellIcon, () => NoticePanel.Open(this, bell!), null, "Notifications"); bell.Width = 40; bell.Height = 44;
         var desktop = new Border { Width = 8, Background = Brushes.Transparent, ToolTip = "Show desktop" };
@@ -171,7 +172,7 @@ sealed class Bar : GlassWindow
     void Tick()
     {
         var now = DateTime.Now;
-        time.Text = now.ToString("T"); date.Text = now.ToString("d");
+        Set(day, now.ToString("ddd")); time.Text = now.ToString("T"); date.Text = now.ToString("d");
         clock.Interval = TimeSpan.FromMilliseconds(1000 - now.Millisecond + 5);
         UpdateStats(); UpdateSystem();
     }
@@ -211,21 +212,34 @@ sealed class Bar : GlassWindow
         if (!Apps.Items.SequenceEqual(buttons.Keys))
         {
             buttons.Clear(); appPanel.Children.Clear();
-            foreach (var a in Apps.Items) { var b = AppButton(a); buttons[a] = b; appPanel.Children.Add(b.Item1); }
+            foreach (var a in Apps.Items) { var b = AppButton(a); buttons[a] = b; appPanel.Children.Add(b.button); }
         }
-        foreach (var (a, (_, mark)) in buttons)
+        foreach (var (a, (_, mark, glow, badge)) in buttons)
         {
             bool active = a.Windows.Contains(Apps.Active);
             mark.Visibility = a.Windows.Count > 0 ? Visibility.Visible : Visibility.Hidden;
             mark.Width = active ? 18 : a.Windows.Count > 1 ? 10 : 5;
             if (a.Flashing) mark.Background = Brushes.Orange;
             else mark.SetResourceReference(Border.BackgroundProperty, active ? "Ink" : "InkDim");
+            Highlight(glow, a.Flashing);
+            var picture = Badges.For(a);
+            if (badge.Source != picture) badge.Source = picture;
             // Open apps show previews instead of a plain name.
             buttons[a].button.ToolTip = a.Windows.Count is 0 or > PreviewPopup.MaxWindows ? a.Name : null;
         }
     }
 
-    (Border, Border) AppButton(AppItem a)
+    /// <summary>An app that finished something or wants an answer stays lit until it is opened.</summary>
+    static void Highlight(Border glow, bool on)
+    {
+        if (on == (glow.Visibility == Visibility.Visible)) return;
+        glow.Visibility = on ? Visibility.Visible : Visibility.Hidden;
+        glow.BeginAnimation(OpacityProperty, on && Settings.Current.Animations
+            ? new System.Windows.Media.Animation.DoubleAnimation(0.15, 1, TimeSpan.FromMilliseconds(400)) { AutoReverse = true, RepeatBehavior = new(3), FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop }
+            : null);
+    }
+
+    (Border button, Border mark, Border glow, Image badge) AppButton(AppItem a)
     {
         var img = new Image { Source = a.Icon, Width = IconSize, Height = IconSize, VerticalAlignment = VerticalAlignment.Center }.Margin(0, 0, 0, 3);
         RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
@@ -240,7 +254,11 @@ sealed class Bar : GlassWindow
             rise.BeginAnimation(TranslateTransform.YProperty, To(up ? -2.5 : 0));
         }
         var mark = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center }.Margin(0, 0, 0, 1);
-        var g = new Grid(); g.Children.Add(img); g.Children.Add(mark);
+        var glow = new Border { CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1), Background = new SolidColorBrush(Color.FromArgb(120, 255, 150, 30)), BorderBrush = new SolidColorBrush(Color.FromArgb(210, 255, 175, 80)), Visibility = Visibility.Hidden };
+        double size = Math.Round(Math.Clamp(IconSize * 0.58, 14, 22));
+        var badge = new Image { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false }.Margin(0, 2, 1);
+        RenderOptions.SetBitmapScalingMode(badge, BitmapScalingMode.HighQuality);
+        var g = new Grid(); g.Children.Add(glow); g.Children.Add(img); g.Children.Add(mark); g.Children.Add(badge);
         Border b = null!;
         b = Ui.Button(g, () => { if (!dropped) Click(a, b); }, () => AppMenu(a, b));
         b.Width = IconSize + 14; b.Height = Math.Min(IconSize + 18, BarHeight - 4); b.VerticalAlignment = VerticalAlignment.Center;
@@ -251,7 +269,7 @@ sealed class Bar : GlassWindow
         b.MouseMove += (_, e) => Drag(b, e);
         b.PreviewMouseLeftButtonUp += (_, _) => EndDrag(b);
         b.LostMouseCapture += (_, _) => EndDrag(b);
-        return (b.Margin(1, 0, 1), mark);
+        return (b.Margin(1, 0, 1), mark, glow, badge);
     }
 
     // --- dragging icons into a new order

@@ -53,6 +53,7 @@ sealed class App : Application
             RealTaskbar.Hide();
             Settings.ApplyColor();
             Tray.Prune();
+            if (!GlassEngine.Relaxed) Badges.Read();
             if (++ticks % 5 == 0) Network.Read();
             if (ticks % 10 == 0) _ = Notices.Refresh();
             QueueRefresh();

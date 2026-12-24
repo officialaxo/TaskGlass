@@ -44,6 +44,9 @@ static unsafe class Native
     [DllImport("user32")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
     [DllImport("user32")] public static extern bool SendNotifyMessage(IntPtr h, int m, IntPtr w, IntPtr l);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string s);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr GetProp(IntPtr h, string name);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool SetProp(IntPtr h, string name, IntPtr v);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr RemoveProp(IntPtr h, string name);
     [DllImport("user32")] public static extern bool RegisterShellHookWindow(IntPtr h);
     [DllImport("user32")] public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, int pid, int tid, uint flags);
     [DllImport("user32")] public static extern bool UnhookWinEvent(IntPtr h);

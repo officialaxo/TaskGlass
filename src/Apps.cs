@@ -63,7 +63,7 @@ static class Apps
             }
             item.Windows.Add(h);
         }
-        foreach (var a in list) if (a.Windows.Contains(Active)) a.Flashing = false;
+        foreach (var a in list) if (a.Windows.Contains(Active)) { a.Flashing = false; Badges.Seen(a); }
         foreach (var dead in cache.Keys.Where(k => !Native.IsWindow(k)).ToList()) cache.Remove(dead);
         if (Settings.Current.Order.Count > 0)
         {
