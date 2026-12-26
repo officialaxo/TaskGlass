@@ -50,6 +50,7 @@ static unsafe class Native
     [DllImport("user32")] public static extern bool RegisterShellHookWindow(IntPtr h);
     [DllImport("user32")] public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, int pid, int tid, uint flags);
     [DllImport("user32")] public static extern bool UnhookWinEvent(IntPtr h);
+    [DllImport("user32")] public static extern short GetAsyncKeyState(int key);
     [DllImport("user32")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);

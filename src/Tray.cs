@@ -14,6 +14,8 @@ sealed class TrayIcon
     public string Tip = "";
     public ImageSource? Icon;
     public bool Hidden;
+    /// <summary>Where it was last clicked on the screen.</summary>
+    public RECT Place;
 
     static bool Is(Guid g, uint first) => g == new Guid(first, 0x23e3, 0x4229, 0x82, 0xc1, 0xe4, 0x1c, 0xb6, 0x7d, 0x5b, 0x9c);
     /// <summary>Volume, network and battery stay on the bar itself.</summary>
@@ -21,6 +23,12 @@ sealed class TrayIcon
 
     public void Click(bool right)
     {
+        if (Callback == 0)
+        {
+            // Windows Security does not say how to click its icon when TaskGlass starts after it.
+            if (Native.ExePath(Native.Pid((IntPtr)Hwnd)).EndsWith(@"\SecurityHealthSystray.exe", StringComparison.OrdinalIgnoreCase)) MenuPopup.Shell("windowsdefender:");
+            return;
+        }
         Native.GetCursorPos(out var p);
         Native.AllowSetForegroundWindow(Native.Pid((IntPtr)Hwnd));
         void Send(int msg)
@@ -86,6 +94,7 @@ static class Tray
                 var res = Native.SendMessage(real, m, w, l);
                 return ours ? 1 : res;
             }
+            if (cd.id == 3 && cd.cb >= 40 && Where(cd.ptr) is { } place) return place;
             return Native.SendMessage(real, m, w, l);
         }
         if (m >= 0x400 && m < 0xC000 && real != 0) return Native.SendMessage(real, m, w, l);
@@ -115,6 +124,23 @@ static class Tray
         Native.SHFreeShared(copy, them);
         Native.SHUnlockShared(mine);
         return res;
+    }
+
+    /// <summary>
+    /// Many apps ask Windows where their icon is before they open its menu, and show nothing without an answer.
+    /// Explorer has none while its taskbar is hidden.
+    /// </summary>
+    static IntPtr? Where(IntPtr p)
+    {
+        if ((uint)Marshal.ReadInt32(p) != 0x34753423) return null;
+        int part = Marshal.ReadInt32(p, 4);
+        uint hw = (uint)Marshal.ReadInt32(p, 16), id = (uint)Marshal.ReadInt32(p, 20);
+        var guid = Marshal.PtrToStructure<Guid>(p + 24);
+        if (Icons.Find(i => guid != default ? i.Guid == guid : i.Hwnd == hw && i.Id == id) is not { } icon) return null;
+        var r = icon.Place;
+        if (r.W == 0) { Native.GetCursorPos(out var c); r = new RECT(c.X, c.Y, c.X + 1, c.Y + 1); }
+        static IntPtr Pack(int x, int y) => (IntPtr)((x & 0xFFFF) | (y & 0xFFFF) << 16);
+        return part == 1 ? Pack(r.L, r.T) : part == 2 ? Pack(r.W, r.H) : null;
     }
 
     static bool Notify(IntPtr p, int cb)

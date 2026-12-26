@@ -15,6 +15,8 @@ class GlassPopup : GlassWindow
     static DispatcherTimer? cleanup;
     readonly string key;
     bool closing;
+    /// <summary>Stays open while another program's menu is in front.</summary>
+    protected bool Hold;
 
     protected GlassPopup(string key) : base(20, true, true) { this.key = key; }
 
@@ -28,6 +30,7 @@ class GlassPopup : GlassWindow
     }
     public static void CloseAny() => open?.Dismiss();
     public static bool IsOpen => open != null;
+    public static void Restyle() { if (open?.Beside is { } bar) open.Restyle(bar.Look.Style()); }
 
     protected void OpenAt(Bar bar, FrameworkElement anchor)
     {
@@ -61,13 +64,13 @@ class GlassPopup : GlassWindow
     }
     static int passes;
 
-    protected override void OnDeactivated(EventArgs e) { base.OnDeactivated(e); Dismiss(); }
+    protected override void OnDeactivated(EventArgs e) { base.OnDeactivated(e); if (!Hold) Dismiss(); }
     protected override void OnKeyDown(KeyEventArgs e) { if (e.Key == Key.Escape) Dismiss(); }
 }
 
 sealed class MenuPopup : GlassPopup
 {
-    public readonly record struct Item(string Text, Action? Run, ImageSource? Icon = null, string Glyph = "", Action? Close = null);
+    public readonly record struct Item(string Text, Action? Run, ImageSource? Icon = null, string Glyph = "", Action? Close = null, Action? Right = null);
 
     MenuPopup(string key, IEnumerable<Item> items) : base(key)
     {
@@ -86,7 +89,7 @@ sealed class MenuPopup : GlassPopup
                 x.Width = 28; x.Height = 28; DockPanel.SetDock(x, Dock.Right); dock.Children.Add(x.Margin(4, 0, 3));
             }
             dock.Children.Add(text.Margin(0, 0, 12));
-            list.Children.Add(Ui.Button(dock, () => { CloseAny(); i.Run(); }));
+            list.Children.Add(Ui.Button(dock, () => { CloseAny(); i.Run(); }, i.Right));
         }
         SetBody(list);
     }
@@ -105,13 +108,39 @@ sealed class MenuPopup : GlassPopup
 
 sealed class TrayPopup : GlassPopup
 {
+    readonly DispatcherTimer watch = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    int menuOf;
+
+    /// <summary>Leaves the icons up next to the app's own menu, until you click or go somewhere else.</summary>
+    void Keep(TrayIcon i) { Hold = true; menuOf = Native.Pid((IntPtr)i.Hwnd); watch.Start(); }
+
+    void Watch()
+    {
+        Native.GetCursorPos(out var p);
+        var at = Root.PointFromScreen(new Point(p.X, p.Y));
+        bool inside = at.X >= 0 && at.Y >= 0 && at.X < Root.ActualWidth && at.Y < Root.ActualHeight;
+        bool pressed = Native.GetAsyncKeyState(1) < 0 || Native.GetAsyncKeyState(2) < 0;
+        int front = Native.Pid(Native.GetForegroundWindow());
+        if (pressed && !inside || front != 0 && front != menuOf && front != Environment.ProcessId) CloseAny();
+    }
+
     TrayPopup() : base("tray")
     {
+        watch.Tick += (_, _) => Watch();
+        Closed += (_, _) => watch.Stop();
         var icons = Tray.Icons.Where(i => !i.System && !i.Hidden && i.Icon != null).ToList();
         var wrap = new WrapPanel { MaxWidth = 5 * 42 }.Margin(8, 8, 8, 8);
         foreach (var i in icons)
         {
-            var b = Ui.Button(new Image { Source = i.Icon, Width = 18, Height = 18 }, () => { CloseAny(); i.Click(false); }, () => { CloseAny(); i.Click(true); }, i.Tip == "" ? null : i.Tip);
+            Border b = null!;
+            void Click(bool right)
+            {
+                Point from = b.PointToScreen(new()), to = b.PointToScreen(new(b.ActualWidth, b.ActualHeight));
+                i.Place = new RECT((int)from.X, (int)from.Y, (int)to.X, (int)to.Y);
+                if (right) Keep(i); else CloseAny();
+                i.Click(right);
+            }
+            b = Ui.Button(new Image { Source = i.Icon, Width = 18, Height = 18 }, () => Click(false), () => Click(true), i.Tip == "" ? null : i.Tip);
             b.Width = b.Height = 42;
             wrap.Children.Add(b);
         }

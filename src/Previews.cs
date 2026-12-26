@@ -74,7 +74,7 @@ sealed class PreviewPopup : GlassWindow
         delay.Stop(); pending = null;
         if (open?.app == app && open.bar == bar) return;
         if (app.Windows.Count is 0 or > MaxWindows || GlassPopup.IsOpen) { return; }
-        pending = () => { if (anchor.IsMouseOver && !GlassPopup.IsOpen) Show(bar, anchor, app); };
+        pending = () => { if (anchor.IsMouseOver && PresentationSource.FromVisual(anchor) != null && !GlassPopup.IsOpen) Show(bar, anchor, app); };
         delay.Interval = TimeSpan.FromMilliseconds(open != null ? 60 : 380);
         delay.Start();
     }
@@ -149,7 +149,7 @@ sealed class PreviewPopup : GlassWindow
             var body = new DockPanel { Width = Math.Max(130, spot.Width) }; DockPanel.SetDock(head, Dock.Top);
             body.Children.Add(head);
             body.Children.Add(new Grid { Height = maxH, Children = { spot } });
-            var card = Ui.Button(body.Margin(8, 2, 8, 9), () => { Hide_(); AppItem.Activate(h); }); card.CornerRadius = new CornerRadius(14);
+            var card = Ui.Button(body.Margin(8, 2, 8, 9), () => { Hide_(); AppItem.Activate(h); }, () => bar.AppMenu(app, (Border)anchor)); card.CornerRadius = new CornerRadius(14);
             row.Children.Add(card);
         }
         // Rounded up to a few common widths, so the glass behind it can be reused.

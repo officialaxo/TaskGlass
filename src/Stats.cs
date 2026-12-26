@@ -6,6 +6,8 @@ namespace TaskGlass;
 static class Stats
 {
     public static volatile int Cpu, Ram, Gpu = -1;
+    /// <summary>False while no bar shows them. Asking for the GPU load is one of the more expensive things here.</summary>
+    public static volatile bool Wanted = true;
 
     [StructLayout(LayoutKind.Sequential)] struct MEM { public uint cb, load; public ulong a, b, c, d, e, f, g; }
     [StructLayout(LayoutKind.Sequential)] struct ITEM { public IntPtr name; public uint status; public double value; }
@@ -27,6 +29,7 @@ static class Stats
         while (true)
         {
             Thread.Sleep(1000);
+            if (!Wanted) continue;
             GetSystemTimes(out long i1, out long k1, out long u1);
             long total = k1 - k0 + (u1 - u0); // kernel time already includes idle
             if (total > 0) Cpu = (int)Math.Clamp(100 - (i1 - i0) * 100 / total, 0, 100);

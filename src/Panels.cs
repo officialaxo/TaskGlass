@@ -54,14 +54,18 @@ sealed class VolumePanel : InfoPanel
             var b = Ui.Button(Ui.Row(check, name), () => { Audio.Use(d.Id); CloseAny(); }); b.Height = 36;
             list.Children.Add(b);
         }
-        var body = Ui.Column(row, Ui.Text("Output", 11.5, false, "InkDim").Margin(8, 10, 0, 4), list, Ui.Row(Link("Volume mixer", () => Launch("sndvol.exe")), Link("Sound settings", () => Launch("ms-settings:sound"))).Margin(0, 8)).Margin(14, 14, 14, 10);
-        body.Width = 330;
+        var apps = new MixerList();
+        var scroll = Scroll(apps); scroll.MaxHeight = 6 * 38;
+        var mixer = Ui.Column(Ui.Text("Apps", 11.5, false, "InkDim").Margin(8, 10, 0, 4), scroll);
+        if (apps.Children.Count == 0) mixer.Visibility = Visibility.Collapsed;
+        var body = Ui.Column(row, mixer, Ui.Text("Output", 11.5, false, "InkDim").Margin(8, 10, 0, 4), list, Ui.Row(Link("Volume mixer", () => Launch("sndvol.exe")), Link("Sound settings", () => Launch("ms-settings:sound"))).Margin(0, 8)).Margin(14, 14, 14, 10);
+        body.Width = 350;
         SetBody(body);
         track.Preview += v => { Audio.Set(v); Update(); };
         track.Seek += v => { Audio.Set(v); Update(); };
         MouseWheel += (_, e) => { Audio.Set(Audio.Volume + Math.Sign(e.Delta) * 0.02); Update(); };
         timer.Tick += (_, _) => { if (!track.Dragging) Update(); };
-        Closed += (_, _) => timer.Stop();
+        Closed += (_, _) => { timer.Stop(); apps.Close(); };
         Update(); timer.Start();
     }
     void Update()

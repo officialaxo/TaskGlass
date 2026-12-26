@@ -82,8 +82,8 @@ sealed class Axolotl
 
     void Step()
     {
-        // Nothing moves while a game or video runs full screen.
-        if (GlassEngine.Relaxed || !bar.IsVisible) { land?.Hide(); Pace(1000); return; }
+        // Nothing moves on a monitor where a game or video runs full screen.
+        if (!bar.IsVisible) { land?.Hide(); Pace(1000); return; }
         frame++;
         if (happy > 0) { happy--; Pace(120); Show(Pose.Happy, frame / 2); return; }
         switch (act)

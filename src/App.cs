@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace TaskGlass;
@@ -25,9 +26,11 @@ sealed class App : Application
     {
         DispatcherUnhandledException += (_, x) => { Log(x.Exception); x.Handled = true; }; // a taskbar should outlive one bad event
         AppDomain.CurrentDomain.UnhandledException += (_, x) => Log(x.ExceptionObject);
+        // Only small parts of a bar ever change. Drawing them on the processor costs no more than sending the whole bar to the
+        // graphics card and back, which used five to ten times as much of the card and a third more memory.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         RealTaskbar.StartWatchdog();
         GlassEngine.Start();
-        Settings.ApplyColor();
         Stats.Start();
         Audio.Start();
         Apps.Refresh();
@@ -38,6 +41,7 @@ sealed class App : Application
         Media.Start(Dispatcher);
         SearchIndex.Load();
         Network.Start();
+        Weather.Apply();
         Notices.Start();
         WinKey.Enabled = Settings.Current.WindowsKey != "windows";
         WinKey.Start(Dispatcher, () => { if (Settings.Current.WindowsKey == "start") Main_()?.OpenStart(); else Main_()?.OpenSearch(); }, () => Main_()?.OpenSearch(), () => Main_()?.OpenQuick());
@@ -51,7 +55,7 @@ sealed class App : Application
             var now = RealTaskbar.All();
             if (now.Count > 0 && !now.SequenceEqual(layout)) Rebuild();
             RealTaskbar.Hide();
-            Settings.ApplyColor();
+            Restyle(); // the Windows color may have changed
             Tray.Prune();
             if (!GlassEngine.Relaxed) Badges.Read();
             if (++ticks % 5 == 0) Network.Read();
@@ -66,13 +70,30 @@ sealed class App : Application
     /// <summary>Shortcuts open things on the main monitor, wherever the active window is.</summary>
     static Bar? Main_() => bars.Find(b => b.Real.Primary) ?? bars.FirstOrDefault();
 
-    public static void RefreshBars() { foreach (var b in bars) b.ApplySettings(); }
+    /// <summary>What is on the bars may have changed.</summary>
+    public static void RefreshBars()
+    {
+        foreach (var b in bars) b.ApplySettings();
+        Stats.Wanted = Any(l => l.Has(Feature.Stats));
+        Restyle(); ListenToMusic(); Weather.Apply(); Extras.Refresh();
+    }
+
+    /// <summary>The kind of glass may have changed.</summary>
+    public static void Restyle() { foreach (var b in bars) b.Restyle(); GlassPopup.Restyle(); }
+
+    /// <summary>True when a bar does not have the height its look asks for.</summary>
+    public static bool WrongHeight => bars.Any(b => b.BarHeight != b.Look.BarHeight);
+    public static bool Any(Func<Look, bool> what) => bars.Any(b => what(b.Look));
+    public static IReadOnlyList<RealBar> Monitors => layout;
+
+    /// <summary>The visualizer only listens while someone can see it.</summary>
+    public static void ListenToMusic() => Spectrum.Listen(Media.Playing && bars.Any(b => b.IsVisible && b.Look.Has(Feature.Music) && b.Look.Has(Feature.Visualizer)));
 
     /// <summary>Rebuilds the bars at their new height and brings the settings back on the same monitor.</summary>
-    public static void Resize(Bar from) => Current.Dispatcher.BeginInvoke(() =>
+    public static void Resize(Bar from, string monitor) => Current.Dispatcher.BeginInvoke(() =>
     {
         Rebuild();
-        Current.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => bars.Find(b => b.Real.Monitor == from.Real.Monitor)?.ReopenSettings());
+        Current.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => bars.Find(b => b.Real.Monitor == from.Real.Monitor)?.ReopenSettings(monitor));
     });
 
     static void Rebuild()
@@ -83,6 +104,7 @@ sealed class App : Application
         RealTaskbar.KeepHidden();
         bars = layout.Select(r => new Bar(r)).ToList();
         foreach (var b in bars) b.Open();
+        ListenToMusic(); Weather.Apply(); Stats.Wanted = Any(l => l.Has(Feature.Stats));
     }
 
     protected override void OnExit(ExitEventArgs e)

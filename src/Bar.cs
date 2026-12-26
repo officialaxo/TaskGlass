@@ -11,8 +11,9 @@ namespace TaskGlass;
 /// <summary>The glass taskbar for one monitor.</summary>
 sealed class Bar : GlassWindow
 {
-    readonly double BarHeight = Settings.Current.BarHeight;
-    double IconSize => Math.Min(Settings.Current.IconSize, BarHeight - 18);
+    public Look Look => Settings.Current.For(Real.Id);
+    public readonly double BarHeight;
+    double IconSize => Math.Min(Look.IconSize, BarHeight - 18);
     readonly StackPanel stats = Ui.Row();
     readonly Action fit;
     public readonly RealBar Real;
@@ -25,9 +26,13 @@ sealed class Bar : GlassWindow
     readonly Border dot = new() { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), Background = Brushes.Orange, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 16), Visibility = Visibility.Hidden };
     readonly TextBlock network = Ui.Glyph("", 16), volume = Ui.Glyph("", 16), battery = Ui.Glyph("", 17);
     readonly Border networkButton, volumeButton, batteryButton, bell;
-    readonly Border cover = Ui.Picture(Math.Min(40, Settings.Current.BarHeight - 16), 9);
+    readonly Border cover;
+    readonly Border pill, divider, more;
+    readonly ScrollViewer scroll;
     readonly TextBlock song = Ui.Text("", 13, true), artist = Ui.Text("", 11.5, false, "InkDim");
-    readonly Border music;
+    readonly Border music, weather;
+    readonly TextBlock sky = Weather.Picture(20), degrees = Ui.Text("", 15, true);
+    readonly Visualizer visualizer = new(30);
     readonly (TextBlock text, Track track)[] gauges;
     readonly DispatcherTimer clock = new(DispatcherPriority.Render);
     static readonly int ShellHook = Native.RegisterWindowMessage("SHELLHOOK");
@@ -38,12 +43,13 @@ sealed class Bar : GlassWindow
 
     public Bar(RealBar real) : base(18, false, false)
     {
-        Real = real;
+        Real = real; BarHeight = Look.BarHeight;
+        cover = Ui.Picture(Math.Min(40, BarHeight - 16), 9);
         Title = "TaskGlass";
 
         // Left: PC stats. Right: music next to the clock.
         song.MaxWidth = artist.MaxWidth = real.Screen.W / real.Scale < 1700 ? 130 : 200;
-        music = Ui.Button(Ui.Row(cover, Ui.Column(song, artist).Margin(10)).Margin(6, 0, 14), () => MediaPopup.Open(this, music!));
+        music = Ui.Button(Ui.Row(cover, Ui.Column(song, artist).Margin(10), visualizer.Margin(12)).Margin(6, 0, 14), () => MediaPopup.Open(this, music!));
         double Fits(double h) => Math.Min(h, BarHeight - 8);
         music.Height = Fits(52); music.HorizontalAlignment = HorizontalAlignment.Right;
         gauges = new (TextBlock, Track)[3];
@@ -62,7 +68,7 @@ sealed class Bar : GlassWindow
         var middle = Ui.Row().Margin(12, 0, 12);
         var start = Ui.Button(Ui.WindowsLogo(23), OpenStart, null, "Start");
         start.Width = 48; start.Height = Fits(48);
-        var pill = new Border { Height = 38, CornerRadius = new CornerRadius(19), Width = Math.Clamp(real.Screen.W / real.Scale * 0.13, 170, 340) };
+        pill = new Border { Height = 38, CornerRadius = new CornerRadius(19), Width = Math.Clamp(real.Screen.W / real.Scale * 0.13, 170, 340) };
         pill.SetResourceReference(Border.BackgroundProperty, "Hover");
         pill.SetResourceReference(Border.BorderBrushProperty, "InkFaint");
         pill.BorderThickness = new Thickness(1);
@@ -71,12 +77,12 @@ sealed class Bar : GlassWindow
         pill.MouseLeftButtonUp += (_, e) => { e.Handled = true; OpenSearch(); };
         searchAnchor = middle;
 
-        var scroll = new ScrollViewer { Content = appPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalAlignment = HorizontalAlignment.Left, Focusable = false };
+        scroll = new ScrollViewer { Content = appPanel, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalAlignment = HorizontalAlignment.Left, Focusable = false };
         scroll.PreviewMouseWheel += (_, e) => { scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta / 2.0); e.Handled = true; };
+        scroll.ScrollChanged += (_, _) => FadeEnds();
         middle.Children.Add(start); middle.Children.Add(pill.Margin(6, 0, 10)); middle.Children.Add(scroll);
-        var divider = new Border { Width = 1, Height = 34 }; divider.SetResourceReference(Border.BackgroundProperty, "InkFaint");
-        Border more = null!;
-        more = Ui.Button(Ui.Glyph(real.Top ? "\uE70D" : "\uE70E", 11), () => TrayPopup.Open(this, more), null, "Show hidden icons");
+        divider = new Border { Width = 1, Height = 34 }; divider.SetResourceReference(Border.BackgroundProperty, "InkFaint");
+        more = Ui.Button(Ui.Glyph(real.Top ? "\uE70D" : "\uE70E", 11), () => TrayPopup.Open(this, more!), null, "Show hidden icons");
         more.Width = 30; more.Height = 44;
         var clockLine = Ui.Row(day.Margin(0, 0, 6), time);
         clockLine.HorizontalAlignment = date.HorizontalAlignment = HorizontalAlignment.Right;
@@ -100,43 +106,56 @@ sealed class Bar : GlassWindow
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(middle, 1); Grid.SetColumn(right, 2);
-        grid.Children.Add(stats.Margin(6)); grid.Children.Add(middle); grid.Children.Add(right);
+        weather = Ui.Button(Ui.Row(sky, degrees.Margin(8)).Margin(10, 0, 10), () => WeatherPanel.Open(this, weather!)); weather.Height = Fits(44);
+        var left = Ui.Row(stats.Margin(6), weather.Margin(14)); left.HorizontalAlignment = HorizontalAlignment.Left;
+        grid.Children.Add(left); grid.Children.Add(middle); grid.Children.Add(right);
+        Extras.AddToBar(this, left, grid);
         grid.MouseRightButtonUp += (_, _) => OpenSettings();
-        grid.MouseLeftButtonUp += (_, e) => pet?.Clicked(e.GetPosition(grid));
+        grid.MouseLeftButtonUp += (_, e) => { GlassPopup.CloseAny(); pet?.Clicked(e.GetPosition(grid)); };
         SetBody(grid);
         // The group stays centered, so apps may only grow until they would touch the wider side.
         void Fit(object? _, SizeChangedEventArgs? e)
         {
             static double Wide(FrameworkElement f) => f.Visibility == Visibility.Visible ? f.ActualWidth : 0;
-            double side = Math.Max(Wide(stats) + 12, end.ActualWidth + Wide(music));
-            scroll.MaxWidth = Math.Max(92, grid.ActualWidth - 2 * side - start.ActualWidth - pill.ActualWidth - 56);
+            double side = Math.Max(left.ActualWidth + 12, end.ActualWidth + Wide(music));
+            scroll.MaxWidth = Math.Max(92, grid.ActualWidth - 2 * side - start.ActualWidth - Wide(pill) - 56);
         }
         fit = () => Fit(null, null);
-        grid.SizeChanged += Fit; stats.SizeChanged += Fit; end.SizeChanged += Fit; music.SizeChanged += Fit;
+        grid.SizeChanged += Fit; left.SizeChanged += Fit; end.SizeChanged += Fit; music.SizeChanged += Fit;
 
-        stats.Visibility = Settings.Current.ShowStats ? Visibility.Visible : Visibility.Collapsed;
+        ShowParts();
         clock.Tick += (_, _) => Tick();
-        Apps.Changed += UpdateApps; Notices.Changed += UpdateNotices; Media.Changed += UpdateMedia;
+        Apps.Changed += UpdateApps; Notices.Changed += UpdateNotices; Media.Changed += UpdateMedia; Weather.Changed += UpdateWeather;
     }
 
     Action Do(Action keys) => () => { GlassPopup.CloseAny(); Flyouts.OpeningFrom(this); keys(); };
 
     public void OpenSearch() => SearchPopup.Open(this, searchAnchor);
     public void OpenStart() { if (Settings.Current.GlassStart) StartPanel.Open(this, searchAnchor); else Do(Keys.Start)(); }
-    public void OpenQuick() => QuickPanel.Open(this, bell);
-    public void ReopenSettings() => SettingsPanel.Reopen(this, searchAnchor);
+    public void OpenQuick() => QuickPanel.Open(this, bell.IsVisible ? bell : searchAnchor);
+    public void ReopenSettings(string monitor) => SettingsPanel.Reopen(this, searchAnchor, monitor);
 
-    /// <summary>Icon size and PC stats can change without rebuilding the bar.</summary>
+    void ShowParts()
+    {
+        var look = Look;
+        void Show(UIElement e, Feature f) => e.Visibility = look.Has(f) ? Visibility.Visible : Visibility.Collapsed;
+        Show(pill, Feature.Search); Show(scroll, Feature.Apps); Show(stats, Feature.Stats); Show(day, Feature.Date); Show(date, Feature.Date);
+        foreach (var e in new UIElement[] { more, systemTray, bell, divider }) Show(e, Feature.System);
+    }
+
+    public void Restyle() => Restyle(Look.Style());
+
+    /// <summary>Everything but the height can change without rebuilding the bar.</summary>
     public void ApplySettings()
     {
-        stats.Visibility = Settings.Current.ShowStats ? Visibility.Visible : Visibility.Collapsed;
+        ShowParts(); UpdateWeather(); UpdateStats();
         fit();
-        buttons.Clear(); UpdateApps(); UpdatePet();
+        buttons.Clear(); UpdateApps(); UpdatePet(); UpdateVisualizer();
     }
 
     void UpdatePet()
     {
-        if (Settings.Current.Axolotl == (pet != null)) return;
+        if (Look.Has(Feature.Axolotl) == (pet != null)) return;
         if (pet != null) { pet.Close(); grid.Children.Remove(pet.Water); pet = null; return; }
         pet = new Axolotl(this);
         Grid.SetColumnSpan(pet.Water, 3); grid.Children.Insert(0, pet.Water);
@@ -144,6 +163,7 @@ sealed class Bar : GlassWindow
 
     public void Open()
     {
+        Restyle();
         double s = Real.Scale;
         int gap = (int)Math.Round(Margin_ * s), h = (int)Math.Round(BarHeight * s);
         var m = Real.Screen;
@@ -152,7 +172,7 @@ sealed class Bar : GlassWindow
         ShowGlass(GlassRect, s);
         Native.RegisterShellHookWindow(Hwnd);
         ReserveSpace(h + gap * 2);
-        UpdateApps(); UpdateNotices(); UpdateMedia(); Tick(); UpdatePet();
+        UpdateApps(); UpdateNotices(); UpdateMedia(); UpdateWeather(); Tick(); UpdatePet();
         clock.Start();
     }
 
@@ -183,7 +203,7 @@ sealed class Bar : GlassWindow
     {
         int[] v = { Stats.Cpu, Stats.Ram, Stats.Gpu };
         for (int i = 0; i < 3; i++) { Set(gauges[i].text, v[i] < 0 ? "–" : v[i] + "%"); gauges[i].track.Value = Math.Max(v[i], 0) / 100.0; }
-        music.Visibility = Media.Visible ? Visibility.Visible : Visibility.Collapsed;
+        music.Visibility = Media.Visible && Look.Has(Feature.Music) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void UpdateSystem()
@@ -203,7 +223,34 @@ sealed class Bar : GlassWindow
         song.Text = Media.Title; artist.Text = Media.Artist;
         artist.Visibility = Media.Artist == "" ? Visibility.Collapsed : Visibility.Visible;
         Ui.SetPicture(cover, Media.Art);
-        UpdateStats();
+        UpdateStats(); UpdateVisualizer();
+    }
+
+    /// <summary>Icons that do not fit fade out at the edge, on the side where there is more to scroll to.</summary>
+    void FadeEnds()
+    {
+        const double soft = 44;
+        double more = scroll.ScrollableWidth, at = scroll.HorizontalOffset, width = scroll.ViewportWidth;
+        if (more < 1 || width <= 2 * soft) { scroll.OpacityMask = null; return; }
+        static Color Solid(double v) => Color.FromArgb((byte)(255 * Math.Clamp(v, 0, 1)), 0, 0, 0);
+        var mask = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(width, 0) };
+        mask.GradientStops.Add(new(Solid(1 - at / soft), 0)); mask.GradientStops.Add(new(Solid(1), soft / width));
+        mask.GradientStops.Add(new(Solid(1), 1 - soft / width)); mask.GradientStops.Add(new(Solid(1 - (more - at) / soft), 1));
+        mask.Freeze(); scroll.OpacityMask = mask;
+    }
+
+    void UpdateWeather()
+    {
+        weather.Visibility = Look.Has(Feature.Weather) ? Visibility.Visible : Visibility.Collapsed;
+        var w = Weather.Now;
+        sky.Text = w == null ? "\u2601" : Weather.Symbol(w.Code, w.Day); degrees.Text = w == null ? "–" : Weather.Degrees(w.Degrees);
+        weather.ToolTip = w == null ? (Weather.Problem == "" ? "Weather" : Weather.Problem) : $"{Weather.Words(w.Code)}, {w.Place}";
+    }
+
+    void UpdateVisualizer()
+    {
+        visualizer.Visibility = Look.Has(Feature.Visualizer) ? Visibility.Visible : Visibility.Collapsed;
+        App.ListenToMusic();
     }
 
     void UpdateApps()
@@ -325,7 +372,7 @@ sealed class Bar : GlassWindow
         if (a.Windows.Count > 1 && !shift)
         {
             GlassPopup.CloseAny();
-            if (a.Windows.Count > PreviewPopup.MaxWindows) MenuPopup.Open(this, b, "windows" + a.Id, WindowItems(a));
+            if (a.Windows.Count > PreviewPopup.MaxWindows) MenuPopup.Open(this, b, "windows" + a.Id, WindowItems(a, b));
             else if (!PreviewPopup.IsOpenFor(a)) PreviewPopup.Show(this, b, a);
             return;
         }
@@ -335,10 +382,11 @@ sealed class Bar : GlassWindow
         else AppItem.Activate(a.Windows[0]);
     }
 
-    static IEnumerable<MenuPopup.Item> WindowItems(AppItem a) =>
-        a.Windows.Select(h => new MenuPopup.Item(Native.Title(h), () => AppItem.Activate(h), a.Icon, "", () => Native.PostMessage(h, 0x10, 0, 0)));
+    IEnumerable<MenuPopup.Item> WindowItems(AppItem a, Border b) =>
+        a.Windows.Select(h => new MenuPopup.Item(Native.Title(h), () => AppItem.Activate(h), a.Icon, "", () => Native.PostMessage(h, 0x10, 0, 0), () => AppMenu(a, b)));
 
-    void AppMenu(AppItem a, Border b)
+    /// <summary>The right-click menu of an app.</summary>
+    public void AppMenu(AppItem a, Border b)
     {
         var items = new List<MenuPopup.Item>();
         var recent = Recent.Files(a.Id, 7);
@@ -390,6 +438,7 @@ sealed class Bar : GlassWindow
         if (full) PreviewPopup.Hide_();
         SetGlassActive(!full);
         Visibility = want;
+        App.ListenToMusic();
     }
 
     protected override IntPtr OnMessage(int m, IntPtr w, IntPtr l, ref bool handled)
@@ -406,7 +455,7 @@ sealed class Bar : GlassWindow
     {
         PreviewPopup.Hide_();
         clock.Stop(); pet?.Close();
-        Apps.Changed -= UpdateApps; Notices.Changed -= UpdateNotices; Media.Changed -= UpdateMedia;
+        Apps.Changed -= UpdateApps; Notices.Changed -= UpdateNotices; Media.Changed -= UpdateMedia; Weather.Changed -= UpdateWeather;
         if (appBar) { var d = new Native.APPBARDATA { cb = Marshal.SizeOf<Native.APPBARDATA>(), hwnd = Hwnd }; Native.SHAppBarMessage(1, ref d); }
         base.OnClosed(e);
     }

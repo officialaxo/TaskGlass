@@ -62,12 +62,13 @@ static class Ui
     {
         var b = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(radius), VerticalAlignment = VerticalAlignment.Center };
         b.SetResourceReference(Border.BackgroundProperty, "InkFaint");
+        RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality);
         b.Child = Glyph("\uE8D6", size * 0.42);
         return b;
     }
     public static void SetPicture(Border b, ImageSource? src)
     {
-        if (src != null) b.Background = new ImageBrush(src) { Stretch = Stretch.UniformToFill };
+        if (src != null) { var i = new ImageBrush(src) { Stretch = Stretch.UniformToFill }; RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality); b.Background = i; }
         else b.SetResourceReference(Border.BackgroundProperty, "InkFaint");
         b.Child!.Visibility = src == null ? Visibility.Visible : Visibility.Hidden;
     }

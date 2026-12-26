@@ -2,35 +2,37 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace TaskGlass;
 
-sealed class Settings
+/// <summary>Everything that is saved. What it inherits is the look all monitors share.</summary>
+sealed class Settings : Look
 {
-    public bool MatchWindowsColor { get; set; }
     /// <summary>What the Windows key opens: "start", "search" or "windows".</summary>
     public string WindowsKey { get; set; } = "start";
-    public double ClearTint { get; set; } = 0.04;
-    public double ColorTint { get; set; } = 0.5;
-    public double IconSize { get; set; } = 30;
-    public double BarHeight { get; set; } = 60;
-    public bool ShowStats { get; set; } = true;
     public bool Animations { get; set; } = true;
-    public bool Axolotl { get; set; } = true;
+    /// <summary>Null: wherever Windows says this PC is.</summary>
+    public Weather.Place? City { get; set; }
     public bool GlassStart { get; set; } = true;
     public List<Pin> StartPins { get; set; } = new();
 
-    /// <summary>Clear and coloured glass each remember their own strength.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public double Tint { get => MatchWindowsColor ? ColorTint : ClearTint; set { if (MatchWindowsColor) ColorTint = value; else ClearTint = value; } }
+    /// <summary>Gives every monitor its own look. The looks are kept when this is switched off.</summary>
+    public bool PerMonitor { get; set; }
+    public Dictionary<string, Look> Monitors { get; set; } = new();
 
     // Changes on top of the pins Windows has. Windows does not let apps edit its own list.
     public sealed record Pin(string Id, string Name, string Launch);
     public List<Pin> AddedPins { get; set; } = new();
     public List<string> RemovedPins { get; set; } = new();
     public List<string> Order { get; set; } = new();
+
+    // From before there were themes. Read once and then left out.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? MatchWindowsColor { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? ClearTint { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? ColorTint { get; set; }
 
     static string FilePath => Path.Combine(AppContext.BaseDirectory, "settings.json");
     public static Settings Current { get; private set; } = Load();
@@ -40,7 +42,12 @@ sealed class Settings
         try
         {
             var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new();
-            s.IconSize = Math.Clamp(s.IconSize, 20, 44); s.BarHeight = Math.Clamp(s.BarHeight, 48, 80);
+            s.Check();
+            foreach (var l in s.Monitors.Values) Check(l);
+            if (s.ClearTint is { } clear) s.Strengths["clear"] = clear;
+            if (s.ColorTint is { } color) s.Strengths["tinted"] = color;
+            if (s.MatchWindowsColor == true) s.Theme = "tinted";
+            s.ClearTint = s.ColorTint = null; s.MatchWindowsColor = null;
             return s;
         }
         catch { return new(); }
@@ -50,20 +57,22 @@ sealed class Settings
         try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    /// <summary>The look of one monitor. Starts as a copy of the shared one.</summary>
+    public Look For(string monitor)
+    {
+        if (!PerMonitor) return this;
+        return Monitors.TryGetValue(monitor, out var l) ? l : Monitors[monitor] = Copy();
+    }
+
     public static Color WindowsAccent()
     {
         if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\DWM", "AccentColor", null) is int v)
             return Color.FromRgb((byte)v, (byte)(v >> 8), (byte)(v >> 16));
         return Color.FromRgb(0, 120, 215);
     }
-    public static void ApplyColor()
-    {
-        GlassEngine.Tint = (int)Math.Round(Math.Clamp(Current.Tint, 0, 0.9) * 256);
-        GlassEngine.Accent = Current.MatchWindowsColor ? WindowsAccent() : null;
-    }
 }
 
-readonly record struct RealBar(IntPtr Hwnd, IntPtr Monitor, RECT Screen, bool Top, int Thickness, double Scale, bool Primary);
+readonly record struct RealBar(IntPtr Hwnd, IntPtr Monitor, RECT Screen, bool Top, int Thickness, double Scale, bool Primary, string Id);
 
 /// <summary>Finds, hides and restores the taskbars that Windows itself draws.</summary>
 static class RealTaskbar
@@ -97,7 +106,7 @@ static class RealTaskbar
         Native.GetDpiForMonitor(mon, 0, out uint dpi, out _);
         bool horizontal = r.W > r.H;
         bool top = horizontal && r.T + r.B < s.T + s.B;
-        return new RealBar(h, mon, s, top, horizontal ? r.H : 0, dpi / 96.0, Native.Class(h) == "Shell_TrayWnd");
+        return new RealBar(h, mon, s, top, horizontal ? r.H : 0, dpi / 96.0, Native.Class(h) == "Shell_TrayWnd", MonitorNames.Of(mon, s));
     }).ToList();
 
     public static void Hide()
